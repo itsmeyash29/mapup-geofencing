@@ -1,316 +1,301 @@
 # MapUp Geofencing & Real-Time Vehicle Alert System
 
-A production-grade, full-stack geospatial fleet surveillance and real-time geofence alerting system built for MapUp's technical hiring assessment.
+A production-grade full-stack geospatial fleet management system built for the MapUp technical hiring assessment. The system tracks vehicle coordinates against polygonal geofences in real time, computes boundary entries and exits using the Ray Casting algorithm, evaluates configurable alert rules, and streams instant notifications to connected dashboards via Gorilla WebSockets.
+
+> **Complete setup, API testing, and demo instructions → [SETUP.md](./SETUP.md)**
 
 ---
 
 ## 1. Project Overview & Features
 
-This system provides continuous telematics tracking of vehicle coordinates against polygonal geofences, computes spatial boundary entries/exits using the **Ray Casting algorithm**, evaluates configurable alert rules, records violation histories, and streams alerts instantly to connected frontend dashboards via **Gorilla WebSockets**.
-
-### Key Capabilities:
-- **Spatial Polygonal Geofences**: Closed polygon validation (minimum 4 coordinate pairs), category classification (`delivery_zone`, `restricted_zone`, `toll_zone`, `customer_area`).
-- **Deterministic Point-In-Polygon Detection**: Implemented via the Ray Casting Algorithm with zero external geospatial GIS dependencies.
-- **Real-Time Telematics & Alert Engine**: Evaluates entry/exit state transitions on every location ping and triggers alerts asynchronously without blocking HTTP requests.
-- **Persistent SQLite Storage**: Full relational schema across geofences, vehicles, breadcrumbs, rules, and breach violations.
-- **Gorilla WebSocket Broadcast Hub**: Concurrent, non-blocking alert dispatch to all active monitoring clients with automatic reconnection.
-- **Exact Nanosecond Benchmark (`time_ns`)**: Injected into every single API response (success and error) measuring handler execution latency.
-- **Operations Dashboard**: Modern dark-charcoal UI built with React, Vite, Tailwind CSS, TypeScript, and React Leaflet map tiles.
+- **Polygonal Geofencing**: Closed-polygon validation (minimum 4 coordinate pairs), four category types: `delivery_zone`, `restricted_zone`, `toll_zone`, `customer_area`.
+- **Ray Casting Point-in-Polygon**: Deterministic entry/exit detection using the Even-Odd rule, implemented in pure Go with zero external GIS dependencies.
+- **State-Transition Engine**: Compares previous and current vehicle positions; generates `entry` events (`outside → inside`) and `exit` events (`inside → outside`).
+- **Real-Time WebSocket Alerts**: Gorilla WebSocket hub broadcasts alerts asynchronously to all connected clients without blocking HTTP responses.
+- **Persistent SQLite Storage**: Five-table schema across geofences, vehicles, breadcrumbs, alert rules, and violations. CGO-free driver — no system SQLite installation required.
+- **`time_ns` on Every Response**: Nanosecond handler execution time injected into every API response — including errors — by middleware.
+- **Fleet Dashboard**: Dark-charcoal React + Vite + TypeScript SPA with six pages, an interactive Leaflet map, toast notifications, and an auto-reconnecting WebSocket hook.
 
 ---
 
 ## 2. Technology Stack
 
 ### Backend
-- **Go 1.23+**: High-concurrency compiled backend.
-- **Gin Framework**: REST API routing, CORS handling, and latency profiling middleware.
-- **SQLite (modernc.org/sqlite)**: Pure Go SQLite driver (CGO-free for reproducible cross-platform builds).
-- **Gorilla WebSocket**: Asynchronous bidirectional event streaming.
+| Component | Technology |
+|---|---|
+| Language | Go 1.22.4+ |
+| HTTP Framework | Gin v1.9.1 |
+| WebSocket | Gorilla WebSocket v1.5.1 |
+| Database Driver | modernc.org/sqlite v1.28.0 (CGO-free) |
+| Database | SQLite (file: `backend/geofencing.db`) |
 
 ### Frontend
-- **React 19 / Vite 5**: High-speed reactive user interface.
-- **TypeScript**: Strict type definitions for fleet telematics and spatial data.
-- **Tailwind CSS**: Dark navy / charcoal dashboard design with status-driven accents.
-- **React Leaflet & OpenStreetMap**: Interactive geospatial boundary and marker visualization.
-- **Lucide React**: Operational iconography.
+| Component | Technology |
+|---|---|
+| Framework | React 19 + Vite 5.4 + TypeScript |
+| Styling | Tailwind CSS v3 |
+| Map | React Leaflet + OpenStreetMap |
+| Icons | Lucide React |
+| Routing | React Router v7 |
 
 ### Infrastructure
-- **Docker & Docker Compose**: Multi-stage lightweight container images with persistent volume mounts.
+| Component | Technology |
+|---|---|
+| Containerisation | Docker (multi-stage builds) |
+| Orchestration | Docker Compose v3.8 |
+| Frontend serving | Nginx (Alpine) |
+| SPA routing | `vercel.json` rewrite rule for Vercel |
 
 ---
 
-## 3. Architecture & Geospatial Calculations
+## 3. Architecture
 
 ```
-           +--------------------------------------------+
-           |           React Dashboard (Vite)          |
-           |   (Overview / Live Map / Alerts / History)  |
-           +---------------------+----------------------+
-                                 |  ^
-         HTTP REST (Port 8080)   |  |   WebSocket (ws://.../ws/alerts)
-                                 v  |
-           +---------------------+----------------------+
-           |              Go / Gin REST API             |
-           |       (time_ns execution middleware)       |
-           +---------------------+----------------------+
-                                 |
-         +-----------------------+-----------------------+
-         |                                               |
-         v                                               v
-+------------------+                           +-------------------+
-|  Ray Casting     |                           |  Gorilla WS Hub   |
-|  Geofence Engine |                           |  Async Broadcast  |
-+--------+---------+                           +---------+---------+
-         |                                               |
-         +-----------------------+-----------------------+
-                                 |
-                                 v
-                     +-----------------------+
-                     |  SQLite Database      |
-                     |  (Persistent Storage) |
-                     +-----------------------+
+┌────────────────────────────────────────────────────────┐
+│          React + Vite + TypeScript Dashboard           │
+│  Overview │ Live Tracking │ Geofences │ Violations     │
+│  React Leaflet (OpenStreetMap) + Lucide Icons          │
+└───────────────────┬────────────────────────────────────┘
+                    │ HTTP REST           ▲ WebSocket Alerts
+                    ▼                    │ ws://localhost:8080/ws/alerts
+┌────────────────────────────────────────────────────────┐
+│              Go 1.22+ / Gin Web Framework              │
+│  ExecutionTimeMiddleware → time_ns on every response   │
+│  CORS Middleware (Access-Control-Allow-Origin: *)      │
+└───────────┬────────────────────────────┬───────────────┘
+            │                            │
+            ▼                            ▼
+┌───────────────────┐        ┌───────────────────────────┐
+│   Ray Casting     │        │   Gorilla WebSocket Hub   │
+│   Point-in-Polygon│        │   Concurrent broadcast    │
+│   Algorithm       │        │   Non-blocking HTTP path  │
+└───────────┬───────┘        └───────────┬───────────────┘
+            │                            │
+            └─────────────┬──────────────┘
+                          ▼
+            ┌────────────────────────────┐
+            │   SQLite (modernc/sqlite)  │
+            │   Pure Go, CGO-free        │
+            │   5 Tables · 4 Indexes     │
+            └────────────────────────────┘
 ```
 
-### Geospatial Ray Casting Algorithm Explanation (For Interview Discussion)
-A 2D point $(lat_0, lon_0)$ is tested against an arbitrary polygon by casting a horizontal semi-infinite ray eastward (along the longitude axis).
-- For each polygon edge defined by vertices $(lat_i, lon_i)$ and $(lat_j, lon_j)$:
-  1. We check if the test latitude lies between the edge’s latitude endpoints: `(lat_i > lat) != (lat_j > lat)`.
-  2. If true, we compute the exact longitude where the ray intersects the edge via linear interpolation:
-     $$\text{intersect\_lon} = \frac{(lon_j - lon_i) \cdot (lat - lat_i)}{lat_j - lat_i} + lon_i$$
-  3. If the test longitude is to the left of this intersection (`lon < intersect_lon`), the ray crosses the edge.
-- **Even-Odd Rule**: If the total count of edge crossings is odd, the point is **inside** the polygon; if even, it is **outside**.
-- **State Transition Logic**: When a vehicle updates its location, the engine compares the previous occupancy state against the new state. A transition from `outside -> inside` generates an `entry` event; `inside -> outside` generates an `exit` event.
+### Geospatial Ray Casting Algorithm
+
+A test point $(lat, lon)$ is classified against a polygon using the Even-Odd rule:
+
+1. Cast a horizontal ray eastward (along the longitude axis) from the test point.
+2. For each polygon edge between vertices $(lat_i, lon_i)$ and $(lat_j, lon_j)$:
+   - Check whether the test latitude lies between the edge's y-bounds: $(lat_i > lat) \neq (lat_j > lat)$
+   - If so, compute the intersection longitude:
+     $$lon_{intersect} = \frac{(lon_j - lon_i)(lat - lat_i)}{lat_j - lat_i} + lon_i$$
+   - If the test longitude is west of the intersection ($lon < lon_{intersect}$), increment the crossing count.
+3. **Even-Odd Rule**: odd crossing count $\rightarrow$ inside; even $\rightarrow$ outside.
+
+**State transition logic**: on every location ping, the backend compares previous occupancy (computed from the last stored position) against new occupancy. `outside → inside` = `entry` event; `inside → outside` = `exit` event. The first ping for a vehicle with no previous position is treated as a fresh start (entering a geofence on the first ping generates an entry event).
 
 ---
 
-## 4. REST API Documentation (All 9 Endpoints)
+## 4. REST API — 9 Core Endpoints (+ Health Check)
 
-Every response includes `"time_ns"` indicating the server processing time in nanoseconds.
+Every response body includes `"time_ns"` as a string measuring handler latency in nanoseconds.
 
-### 1. Create Geofence
-- **Route**: `POST /geofences`
-- **Body**:
-  ```json
-  {
-    "name": "Electronic City Hub",
-    "description": "Tech fulfillment zone",
-    "category": "delivery_zone",
-    "coordinates": [
-      [12.8390, 77.6710],
-      [12.8550, 77.6710],
-      [12.8550, 77.6950],
-      [12.8390, 77.6950],
-      [12.8390, 77.6710]
-    ]
-  }
-  ```
+| # | Method | Route | Description |
+|---|---|---|---|
+| — | GET | `/health` | Service liveness check |
+| 1 | POST | `/geofences` | Create a geofence polygon |
+| 2 | GET | `/geofences` | List geofences; filter by `?category=` |
+| 3 | POST | `/vehicles` | Register a new fleet vehicle |
+| 4 | GET | `/vehicles` | List all vehicles with last known location |
+| 5 | POST | `/vehicles/location` | Update position; detect entry/exit; broadcast alerts |
+| 6 | GET | `/vehicles/location/:vehicle_id` | Current position and occupied geofences |
+| 7 | POST | `/alerts/configure` | Create an entry/exit alert rule |
+| 8 | GET | `/alerts` | List rules; filter by `?geofence_id=` and `?vehicle_id=` |
+| 9 | GET | `/violations/history` | Violation log; filter by vehicle, geofence, date, limit |
 
-### 2. List Geofences
-- **Route**: `GET /geofences?category=restricted_zone`
-- **Query Params**: `category` (optional)
-
-### 3. Register Vehicle
-- **Route**: `POST /vehicles`
-- **Body**:
-  ```json
-  {
-    "vehicle_number": "KA-01-MJ-5021",
-    "driver_name": "Rajesh Kumar",
-    "vehicle_type": "Heavy Truck",
-    "phone_number": "+91 98450 11223"
-  }
-  ```
-
-### 4. List Vehicles
-- **Route**: `GET /vehicles`
-
-### 5. Update Vehicle Location & Check Geofences
-- **Route**: `POST /vehicles/location`
-- **Body**:
-  ```json
-  {
-    "vehicle_id": 2,
-    "latitude": 12.9500,
-    "longitude": 77.6600
-  }
-  ```
-- **Response**: Returns `occupied_geofences`, `triggered_events`, and `time_ns`.
-
-### 6. Get Vehicle Telematics & Occupancy
-- **Route**: `GET /vehicles/location/:vehicle_id`
-
-### 7. Configure Alert Rule
-- **Route**: `POST /alerts/configure`
-- **Body**:
-  ```json
-  {
-    "geofence_id": 2,
-    "vehicle_id": null,
-    "event_type": "both"
-  }
-  ```
-  *(Pass `vehicle_id: null` for fleet-wide application; `event_type`: "entry", "exit", or "both")*
-
-### 8. List Configured Alerts
-- **Route**: `GET /alerts?geofence_id=2&vehicle_id=1`
-
-### 9. Get Violation History
-- **Route**: `GET /violations/history?vehicle_id=2&geofence_id=2&limit=50`
+See [SETUP.md §4](./SETUP.md) for complete curl examples and annotated response structures for all endpoints.
 
 ---
 
 ## 5. WebSocket Real-Time Alerts
 
-- **Endpoint**: `ws://localhost:8080/ws/alerts`
-- **Alert Payload Format**:
-  ```json
-  {
-    "event_id": 1,
-    "event_type": "entry",
-    "timestamp": "2026-11-11 13:13:58",
-    "vehicle": {
-      "id": 2,
-      "vehicle_number": "KA-03-AB-8819",
-      "driver_name": "Suresh Gowda",
-      "vehicle_type": "Delivery Van"
-    },
-    "geofence": {
-      "id": 2,
-      "name": "HAL Airport Security Perimeter",
-      "category": "restricted_zone"
-    },
-    "location": {
-      "latitude": 12.9500,
-      "longitude": 77.6600
-    }
+**Endpoint**: `ws://localhost:8080/ws/alerts`
+
+Supports multiple simultaneous client connections. Alerts are broadcast asynchronously via a buffered channel (capacity 100) — the HTTP request returns before any WebSocket write occurs.
+
+Alert payload:
+
+```json
+{
+  "event_id": 1,
+  "event_type": "entry",
+  "timestamp": "2026-11-12 08:00:00",
+  "vehicle": {
+    "id": 2,
+    "vehicle_number": "KA-03-AB-8819",
+    "driver_name": "Suresh Gowda",
+    "vehicle_type": "Delivery Van"
+  },
+  "geofence": {
+    "id": 2,
+    "name": "HAL Airport Security Perimeter",
+    "category": "restricted_zone"
+  },
+  "location": {
+    "latitude": 12.9530,
+    "longitude": 77.6600
   }
-  ```
+}
+```
 
 ---
 
-## 6. Seed Dataset
+## 6. Seed Data (Fresh Database)
 
-Pre-configured on first run in **Bengaluru, India**:
-1. **Electronic City Logistics Hub** (`delivery_zone`): Lat 12.8390 to 12.8550, Lon 77.6710 to 77.6950.
-2. **HAL Airport Security Perimeter** (`restricted_zone`): Lat 12.9450 to 12.9620, Lon 77.6550 to 77.6850.
-3. **Hosur Expressway Toll Plaza** (`toll_zone`): Lat 12.8700 to 12.8850, Lon 77.6400 to 77.6580.
-4. **Vehicles**:
-   - `KA-01-MJ-5021` (Rajesh Kumar - Heavy Truck)
-   - `KA-03-AB-8819` (Suresh Gowda - Delivery Van)
-   - `KA-05-XY-3342` (Anand Rao - Electric Cargo)
+The following records are inserted automatically on the **first backend start** when the database is empty. They are not re-inserted on subsequent starts.
 
+### 3 Geofences (Bengaluru, India)
+
+| ID | Name | Category | Lat Range | Lon Range |
+|---|---|---|---|---|
+| 1 | Electronic City Logistics Hub | `delivery_zone` | 12.8390 – 12.8550 | 77.6710 – 77.6950 |
+| 2 | HAL Airport Security Perimeter | `restricted_zone` | 12.9450 – 12.9620 | 77.6550 – 77.6850 |
+| 3 | Hosur Expressway Toll Plaza | `toll_zone` | 12.8700 – 12.8850 | 77.6400 – 77.6580 |
+
+### 3 Vehicles
+
+| ID | Vehicle Number | Driver | Type | Seeded Position |
+|---|---|---|---|---|
+| 1 | KA-01-MJ-5021 | Rajesh Kumar | Heavy Truck | 12.8450, 77.6780 (inside Electronic City) |
+| 2 | KA-03-AB-8819 | Suresh Gowda | Delivery Van | 12.9300, 77.6300 (outside all zones) |
+| 3 | KA-05-XY-3342 | Anand Rao | Electric Cargo | 12.8750, 77.6480 (outside all zones) |
+
+> **Note**: Any additional vehicles shown in the dashboard (e.g. ID 4) were registered manually during development testing. A fresh database contains exactly 3 vehicles.
+
+### 3 Alert Rules
+
+| ID | Geofence | Applies to | Event Type |
+|---|---|---|---|
+| 1 | HAL Airport Security Perimeter | All vehicles | `entry` |
+| 2 | Electronic City Logistics Hub | Vehicle 1 (KA-01-MJ-5021) | `both` |
+| 3 | Hosur Expressway Toll Plaza | All vehicles | `entry` |
+
+> `restricted_zone` entry events are **always** recorded as violations regardless of configured rules. Vehicle 1's seeded position is inside Electronic City, so the first location ping that moves it outside will generate an `exit` event under Rule 2.
 
 ---
 
-## 7. GitHub Setup Instructions
+## 7. Project Structure
+
+```
+mapup-geofencing/
+├── backend/
+│   ├── main.go           # Go backend: DB, routes, handlers, WS hub, geofence engine
+│   ├── go.mod            # Go module — Go 1.22.4, pinned deps
+│   ├── go.sum            # Dependency checksums
+│   ├── Dockerfile        # Multi-stage: golang:1.23-alpine → alpine:3.20
+│   ├── .env.example      # PORT and DB_PATH defaults
+│   └── geofencing.db     # SQLite database (gitignored; created on first run)
+├── frontend/
+│   ├── src/
+│   │   ├── components/   # Sidebar, LiveAlertToast
+│   │   ├── hooks/        # useWebSocketAlerts (canonical WS hook)
+│   │   ├── pages/        # Overview, LiveTracking, GeofenceManagement,
+│   │   │                 # VehicleManagement, AlertRules, ViolationHistory
+│   │   ├── services/     # api.ts (all endpoint wrappers)
+│   │   ├── types/        # TypeScript interfaces
+│   │   ├── App.tsx       # Router, WS hook integration, toast state
+│   │   └── main.tsx      # Application entry point
+│   ├── Dockerfile        # Multi-stage: node:20-alpine → nginx:alpine
+│   ├── vercel.json       # SPA rewrite rule for Vercel deployment
+│   ├── vite.config.ts    # Vite + React configuration
+│   ├── tailwind.config.js
+│   ├── postcss.config.cjs
+│   ├── tsconfig.json
+│   ├── package.json
+│   └── .env.example      # VITE_API_URL and VITE_WS_URL
+├── docker-compose.yml    # Backend + frontend services, sqlite_data volume
+├── .gitignore            # Excludes db, dist, node_modules, .env files
+├── README.md             # Project overview & architectural guide
+└── SETUP.md              # Setup, API testing, and demo execution guide
+```
+
+---
+
+## 8. Environment Variables
+
+### Backend (`backend/.env.example`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `8080` | HTTP listen port |
+| `DB_PATH` | `./geofencing.db` | SQLite file path (`/data/geofencing.db` in Docker) |
+
+### Frontend (`frontend/.env.example`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `VITE_API_URL` | `http://localhost:8080` | Backend REST base URL (**build-time**) |
+| `VITE_WS_URL` | `ws://localhost:8080/ws/alerts` | WebSocket URL (**build-time**) |
+
+> Vite inlines `VITE_*` variables into the compiled JS bundle at build time. Changing them at runtime in a container has no effect. Rebuild the frontend image with new `--build-arg` values when the backend host changes.
+
+---
+
+## 9. GitHub Setup
 
 ```bash
-# From the project root (mapup-geofencing/)
+# Initialize and commit
 git init
 git add .
 git commit -m "feat: MapUp Geofencing & Real-Time Vehicle Alert System"
 
-# Create a new repo on github.com, then:
+# Connect to GitHub and push
 git remote add origin https://github.com/<your-username>/mapup-geofencing.git
 git branch -M main
 git push -u origin main
 ```
 
-**What is excluded from git** (see `.gitignore`):
-- `backend/geofencing.db` — SQLite data file (regenerated automatically on first run)
-- `frontend/node_modules/` — reinstalled via `npm install`
+**Gitignored** (not committed):
+- `backend/geofencing.db` — regenerated automatically on first run
+- `frontend/node_modules/` — restored via `npm install`
 - `frontend/dist/` — rebuilt via `npm run build`
-- `.env` / `.env.local` files — use `.env.example` as template
+- `.env` / `.env.local` files — use `.env.example` as the template
 
 ---
 
-## 8. Docker Compose Deployment
-
-### Local Docker Compose (default — connects to localhost)
+## 10. Docker Compose Commands
 
 ```bash
+# Build images and start both containers in background
 docker compose up --build -d
-```
 
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:8080
-- WebSocket: ws://localhost:8080/ws/alerts
-- SQLite volume: `sqlite_data` (persists across `docker compose down` without `-v`)
+# Verify running container status
+docker compose ps
 
-### Remote Server Deployment
+# Follow backend logs
+docker compose logs -f backend
 
-When deploying to a VPS or cloud VM, the frontend bundle must know the server's public IP or domain **at build time** (Vite inlines `import.meta.env.VITE_*` into the JS bundle — they cannot be changed at runtime).
+# Stop containers (preserves sqlite_data volume)
+docker compose down
 
-Pass your server address as build arguments:
-
-```bash
+# Remote server deployment (bakes server IP into frontend build)
 docker compose build \
-  --build-arg VITE_API_URL=http://<YOUR_SERVER_IP>:8080 \
-  --build-arg VITE_WS_URL=ws://<YOUR_SERVER_IP>:8080/ws/alerts
-
+  --build-arg VITE_API_URL=http://<SERVER_IP>:8080 \
+  --build-arg VITE_WS_URL=ws://<SERVER_IP>:8080/ws/alerts
 docker compose up -d
 ```
 
-Or set them in a `.env` file at the project root:
-
-```bash
-# .env  (project root, gitignored)
-VITE_API_URL=http://203.0.113.10:8080
-VITE_WS_URL=ws://203.0.113.10:8080/ws/alerts
-```
-
-Then reference in `docker-compose.yml` build args:
-```yaml
-args:
-  - VITE_API_URL=${VITE_API_URL}
-  - VITE_WS_URL=${VITE_WS_URL}
-```
-
-### Docker Hub Publishing
-
-```bash
-# Tag and push backend
-docker build -t <dockerhub-username>/mapup-geofence-backend:latest ./backend
-docker push <dockerhub-username>/mapup-geofence-backend:latest
-
-# Tag and push frontend (with build args for target environment)
-docker build \
-  --build-arg VITE_API_URL=http://localhost:8080 \
-  --build-arg VITE_WS_URL=ws://localhost:8080/ws/alerts \
-  -t <dockerhub-username>/mapup-geofence-frontend:latest \
-  ./frontend
-docker push <dockerhub-username>/mapup-geofence-frontend:latest
-```
+See [SETUP.md §3](./SETUP.md) for full Docker options including volume teardown (`down -v`).
 
 ---
 
-## 9. Environment Variables Reference
+## 11. Known Limitations & Future Improvements
 
-### Backend (`backend/.env.example`)
-
-| Variable  | Default              | Description                              |
-|-----------|----------------------|------------------------------------------|
-| `PORT`    | `8080`               | HTTP listen port                         |
-| `DB_PATH` | `./geofencing.db`    | SQLite file path (use `/data/...` in Docker) |
-
-### Frontend (`frontend/.env.example`)
-
-| Variable       | Default                           | Description                              |
-|----------------|-----------------------------------|------------------------------------------|
-| `VITE_API_URL` | `http://localhost:8080`           | Backend REST API base URL (**build-time**) |
-| `VITE_WS_URL`  | `ws://localhost:8080/ws/alerts`   | WebSocket endpoint (**build-time**)       |
-
-> **Important**: Vite bakes `VITE_*` variables into the compiled JS bundle at build time.
-> They **cannot** be changed by injecting environment variables into a running container.
-> Always rebuild the frontend image when the backend host changes.
-
----
-
-## 10. Known Limitations & Future Improvements
-
-- **SQLite concurrency**: SQLite is single-writer. Under high write load (many simultaneous location pings), use PostgreSQL with PostGIS for production.
-- **WebSocket auth**: The current WS endpoint has no authentication. Add JWT token validation for production use.
-- **Frontend env baking**: Vite inlines env vars at build time. A production upgrade would use a small config endpoint (`/api/config`) that the frontend fetches at runtime, eliminating the need to rebuild on host changes.
-- **No HTTPS/WSS**: Add TLS termination via Nginx reverse proxy or Caddy for production deployments.
-- **Pagination**: The violation history returns at most `limit` rows; full cursor-based pagination is not yet implemented.
-- **Map Drawing**: Geofence polygon coordinates are entered manually. A future improvement would allow drawing polygons directly on the Leaflet map.
+| Limitation | Notes |
+|---|---|
+| **SQLite single-writer** | Under sustained high-frequency concurrent location pings, migrate to PostgreSQL + PostGIS |
+| **No WebSocket authentication** | Add JWT validation on the `/ws/alerts` upgrade request for production security |
+| **Vite build-time env baking** | A `/api/config` runtime endpoint would eliminate rebuilding images when backend hostname changes |
+| **No TLS** | Add TLS termination via Nginx reverse proxy or Caddy for HTTPS/WSS in production |
+| **No cursor-based pagination** | Violation history uses a `LIMIT` clause; cursor pagination recommended for large datasets |
+| **Manual coordinate input** | Coordinates are entered via form fields; map-click polygon drawing is a future usability enhancement |
